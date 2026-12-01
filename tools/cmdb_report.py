@@ -176,7 +176,7 @@ def build_report(dbpath, outpath, matrix_csv=None, exclude_categories=(), build_
             SELECT r.app, r.platform, r.host, r.status, r.started_at, r.run_id, r.detail,
                    h.collected_at AS last_ok
             FROM runs r LEFT JOIN hosts h ON h.app = r.app AND h.platform = r.platform AND h.host = r.host
-            WHERE r.status != 'ok' AND r.started_at = (SELECT MAX(started_at) FROM runs x
+            WHERE r.status != 'ok' AND COALESCE(r.collector, '') != 'k8s' AND r.started_at = (SELECT MAX(started_at) FROM runs x
                   WHERE x.app = r.app AND x.platform = r.platform AND x.host = r.host)
             ORDER BY r.app, r.platform, r.host"""),
         "oracle_homes": table(db, "SELECT * FROM oracle_homes ORDER BY %s, home" % K),
@@ -195,6 +195,22 @@ def build_report(dbpath, outpath, matrix_csv=None, exclude_categories=(), build_
         "update_status": table(db, "SELECT * FROM update_status ORDER BY %s" % K),
         "hotfixes": table(db, "SELECT * FROM hotfixes ORDER BY %s, installed_on DESC" % K),
         "windows_os": table(db, "SELECT * FROM windows_os ORDER BY %s" % K),
+        # Clusters Kubernetes / OpenShift (cmdb-k8s-collector) : app et platform en tête, pas de colonne host
+        "k8s_clusters": table(db, "SELECT * FROM k8s_clusters ORDER BY cluster"),
+        "k8s_nodes": table(db, "SELECT * FROM k8s_nodes ORDER BY cluster, node"),
+        "k8s_operators": table(db, "SELECT * FROM k8s_operators ORDER BY cluster, kind, name"),
+        "k8s_namespaces": table(db, "SELECT * FROM k8s_namespaces ORDER BY cluster, namespace"),
+        "k8s_workloads": table(db, "SELECT * FROM k8s_workloads ORDER BY cluster, namespace, kind, name"),
+        "k8s_images": table(db, "SELECT * FROM k8s_images ORDER BY image, cluster, namespace"),
+        "k8s_exposures": table(db, "SELECT * FROM k8s_exposures ORDER BY cluster, namespace, kind, name"),
+        "k8s_storage": table(db, "SELECT * FROM k8s_storage ORDER BY cluster, namespace, pvc"),
+        "k8s_access": table(db, "SELECT * FROM k8s_access ORDER BY cluster, namespace, role, subject"),
+        "k8s_findings": table(db, "SELECT * FROM k8s_findings ORDER BY CASE severity WHEN 'risque' THEN 0 WHEN 'attention' THEN 1 ELSE 2 END, "
+                                  "cluster, namespace, name"),
+        "k8s_failed": table(db, """
+            SELECT r.app, r.platform, r.host AS cluster, r.status, r.started_at, r.run_id, r.detail
+            FROM runs r WHERE r.collector = 'k8s' AND r.status != 'ok' AND r.started_at = (SELECT MAX(started_at) FROM runs x
+                  WHERE x.app = r.app AND x.platform = r.platform AND x.host = r.host) ORDER BY r.host"""),
         "changes": table(db, "SELECT * FROM changes ORDER BY to_at DESC, %s, kind LIMIT 50000" % K),
         "eol": table(db, "SELECT * FROM eol_status ORDER BY days_left"),
         "cert_usage": table(db, "SELECT * FROM cert_usage ORDER BY days_left"),

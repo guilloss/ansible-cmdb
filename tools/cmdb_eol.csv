@@ -371,3 +371,24 @@ windows;11-23h2;2025-11-11;2026-11-10
 windows;11-22h2;2024-10-08;2025-10-14
 windows;11-21h2;2023-10-10;2024-10-08
 windows;10;2025-10-14;2028-10-10
+# OpenShift : eol = fin du support de maintenance, extended = fin de l'EUS (versions paires) ; Kubernetes : fin de
+# support amont (EKS, AKS, GKE, RKE2 ont leurs propres dates). Relevé de mémoire le 2026-12-01 : A VERIFIER sur
+# https://access.redhat.com/support/policy/updates/openshift et https://endoflife.date/kubernetes avant toute décision.
+openshift;4.12;2024-07-17;2025-01-17
+openshift;4.13;2024-11-17;
+openshift;4.14;2025-05-01;2025-10-31
+openshift;4.15;2025-08-27;
+openshift;4.16;2025-12-27;2026-06-27
+openshift;4.17;2026-04-01;
+openshift;4.18;2026-08-25;2027-02-25
+openshift;4.19;2026-12-17;
+openshift;4.20;2027-04-21;2027-10-21
+kubernetes;1.27;2024-06-28;
+kubernetes;1.28;2024-10-28;
+kubernetes;1.29;2025-02-28;
+kubernetes;1.30;2025-06-28;
+kubernetes;1.31;2025-10-28;
+kubernetes;1.32;2026-02-28;
+kubernetes;1.33;2026-06-28;
+kubernetes;1.34;2026-10-27;
+kubernetes;1.35;2027-02-28;

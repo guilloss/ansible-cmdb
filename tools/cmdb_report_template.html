@@ -484,7 +484,10 @@ function bars(items, opts) { // items: [{label, value, href, um}]
 const SCOPED = ["hosts", "filesystems", "interfaces", "addresses", "disks", "pci", "fc", "memory", "listening", "services", "containers", "container_images",
   "cpu_vulns", "cpus", "java_risky", "restart", "deleted_running", "errors", "runs_failed",
   "oracle_homes", "oracle_patches", "db_instances", "oracle_licence", "modules", "endpoints", "crypto_files", "crypto_certs",
-  "runtime_services", "php_settings", "updates", "update_status", "hotfixes", "windows_os", "changes", "eol", "hardening", "hardening_scores", "cert_usage", "vulns"];
+  "runtime_services", "php_settings", "updates", "update_status", "hotfixes", "windows_os", "changes", "eol", "hardening", "hardening_scores", "cert_usage", "vulns",
+  "k8s_clusters", "k8s_nodes", "k8s_operators", "k8s_namespaces", "k8s_workloads", "k8s_images", "k8s_exposures", "k8s_storage", "k8s_access", "k8s_findings", "k8s_failed"];
+// Applications et plates-formes des clusters et namespaces (pas de serveur) : comptées dans le choix du périmètre
+const k8sScopeRows = d => rowsOf(d.k8s_clusters || {cols: [], rows: []}).concat(rowsOf(d.k8s_namespaces || {cols: [], rows: []})).map(o => ({app: o.app, platform: o.platform, tags: null}));
 // Étiquettes libres d'un serveur (cmdb_tags), sans app et platform qui ont leurs propres filtres
 function hostTags(h) {
   let t = {};
@@ -538,7 +541,7 @@ function applyScope() {
   prepare();
 }
 function renderScope() {
-  const H0 = rowsOf(D0.hosts);
+  const H0 = rowsOf(D0.hosts).concat(k8sScopeRows(D0));
   const A = multi(SCOPE.app), P = multi(SCOPE.pf), TG = multi(SCOPE.tag);
   const inA = h => !A.length || A.includes(h.app), inP = h => !P.length || P.includes(h.platform);
   const sortFr = xs => [...new Set(xs)].sort((a, b) => a.localeCompare(b, "fr"));
@@ -616,6 +619,7 @@ function prepare() {
     eol: rowsOf(D.eol).filter(e => e.status === "expiré" && (!e.managed || e.location === "système")).length,
     updates: rowsOf(D.update_status).filter(u => u.alerts).length,
     oseol: rowsOf(D.eol).filter(e => e.location === "système" && e.status !== "supporté").length,
+    k8s: rowsOf(D.k8s_findings).filter(f => f.severity !== "info").length + rowsOf(D.k8s_failed).length,
   };
 }
 const keyExposed = f => (f.has_private_key || ["gskit-stash", "oracle-wallet", "pkcs12"].includes(f.kind)) && (f.world_readable || f.empty_password);
@@ -737,7 +741,7 @@ function searchHosts(q) {
 // menu en rubriques repliables : tient sur un écran bas (1200 px à 125 %, portable 768 px)
 const NAV_GROUPS = [
   ["Vue d'ensemble", [["accueil", "Accueil"], ["alertes", "Alertes"], ["evolutions", "Évolutions"]]],
-  ["Inventaire", [["serveurs", "Serveurs"], ["materiel", "Matériel"], ["logiciels", "Logiciels"], ["versions", "Versions"], ["socle", "Socle logiciel"], ["bases", "Bases de données"]]],
+  ["Inventaire", [["serveurs", "Serveurs"], ["materiel", "Matériel"], ["logiciels", "Logiciels"], ["versions", "Versions"], ["socle", "Socle logiciel"], ["bases", "Bases de données"], ["clusters", "Clusters et namespaces"]]],
   ["Réseau et services", [["carte", "Carte des flux"], ["services", "Services réseau"], ["systeme", "Services système"], ["exposition", "Exposition"]]],
   ["Sécurité et conformité", [["vulnerabilites", "Vulnérabilités"], ["misesajour", "Mises à jour"], ["support", "Fins de support"], ["cles", "Clés et certificats"], ["durcissement", "Durcissement"], ["ecarts", "Écarts"]]],
 ];
@@ -749,7 +753,7 @@ function navCounts() {
   return {serveurs: D.H.length, logiciels: SW.rows.length, exposition: D.exposed.length, bases: rowsOf(D.db_instances).length,
     services: rowsOf(D.endpoints).length, systeme: rowsOf(D.services).length, cles: rowsOf(D.crypto_files).length, evolutions: rowsOf(D.changes).length, carte: rowsOf(D.flows).length, vulnerabilites: rowsOf(D.vulns).filter(vulnUrgent).length, ecarts: rowsOf(D.drift_matrix).filter(o => o.importance <= 2).length + rowsOf(D.drift).filter(o => o.scope === "jumeaux").length,
     alertes: a.java + a.restart + a.reboot + a.deleted + a.failed + a.fsfull + a.keys + a.certs + a.oracle + a.eol + a.svcfail + a.updates,
-    misesajour: a.updates};
+    misesajour: a.updates, clusters: rowsOf(D.k8s_namespaces).length || null};
 }
 function renderNav(route) {
   const c = navCounts(), folded = navFolded();
@@ -804,6 +808,7 @@ function vAccueil() {
     ["oracle", a.oracle, "warn", "ORACLE_HOME en retard de correctifs", "Plus de 200 jours, ou plus ancien que le reste du parc", "bases?onglet=homes"],
     ["oseol", a.oseol, "risk", "Systèmes hors support ou à moins de 6 mois", "Plus de correctifs de sécurité de l'éditeur, ou bientôt", "support?onglet=systemes"],
     ["updates", a.updates, "warn", "Serveurs en retard de mises à jour", "Correctifs de sécurité non appliqués, aucune mise à jour récente, cache périmé, système hors support", "misesajour?onglet=alertes"],
+    ["k8s", a.k8s, "warn", "Clusters et namespaces à traiter", "Fin de support, opérateurs dégradés, conteneurs privilégiés, namespaces non rattachés…", "clusters?onglet=alertes"],
     ["eol", a.eol, "warn", "Fins de support dépassées", "Systèmes et composants hors paquet", "support"],
     ["fsfull", a.fsfull, "warn", "Systèmes de fichiers presque pleins", "Occupation ou inodes à 90 % ou plus", "alertes"],
     ["svcfail", a.svcfail, "warn", "Services en échec", "Unités systemd en échec : à relancer ou à désactiver", "systeme?onglet=echec"],
@@ -1531,6 +1536,104 @@ function vMisesajour(params) {
   ], params, "Filtrer (serveur, paquet, avis, KB…)");
 }
 
+// ---------------------------------------------------------------- clusters Kubernetes / OpenShift
+const k8sSev = s => s === "risque" ? '<span class="badge risk">risque</span>' : (s === "attention" ? '<span class="badge warn">attention</span>' : '<span class="badge muted">info</span>');
+const k8sApf = {k: "apf", l: "Application / plate-forme", sortv: o => o.app + "|" + o.platform, csv: o => o.app + " / " + o.platform,
+  f: o => o.app === "NA" ? '<span class="badge warn">non rattaché</span>' + ` <span class="cat">/ ${esc(o.platform)}</span>` : `<a href="${link("clusters", {onglet: "namespaces", app: o.app, pf: o.platform})}">${esc(o.app)} / ${esc(o.platform)}</a>`};
+const k8sCl = {k: "cluster", l: "Cluster", f: o => `<a href="${link("clusters", {onglet: "namespaces", q: o.cluster})}"><b>${esc(o.cluster)}</b></a>`};
+const k8sNs = {k: "namespace", l: "Namespace", f: o => o.namespace ? `<a href="${link("clusters", {onglet: "charges", q: o.namespace})}">${esc(o.namespace)}</a>` : '<span class="cat">cluster</span>'};
+const k8sDays = (d, left) => d ? esc(String(d).slice(0, 10)) + (left == null ? "" : (left < 0 ? ' <span class="badge risk">expiré</span>' : (left <= 30 ? ` <span class="badge warn">${fmt(left)} j</span>` : ""))) : "";
+function k8sEol(c) {
+  if (!c.eol_cycle) return c.distribution === "openshift" || c.distribution === "kubernetes" ? '<span class="badge muted">non référencée</span>' : "";
+  const end = c.extended || c.eol;
+  const b = c.eol_status === "expiré" ? '<span class="badge risk">hors support</span>' : (c.eol_status === "bientôt" ? `<span class="badge warn">${fmt(c.eol_days_left)} j</span>` : '<span class="badge ok">supporté</span>');
+  return `${esc(end)} ${b}` + (c.extended && c.eol ? `<br><span class="cat">maintenance ${esc(c.eol)}, EUS ${esc(c.extended)}</span>` : "");
+}
+function vClusters(params) {
+  const cl = rowsOf(D.k8s_clusters), ns = rowsOf(D.k8s_namespaces), wl = rowsOf(D.k8s_workloads), fi = rowsOf(D.k8s_findings), fail = rowsOf(D.k8s_failed);
+  const todo = fi.filter(f => f.severity !== "info");
+  const imgs = new Map();
+  for (const i of rowsOf(D.k8s_images)) {
+    const k = i.registry + "/" + i.repository + ":" + (i.tag || "");
+    const e = imgs.get(k) || imgs.set(k, {registry: i.registry, repository: i.repository, tag: i.tag, digests: new Set(), ns: new Set(), cl: new Set(), pods: 0, apps: new Set()}).get(k);
+    if (i.digest) e.digests.add(i.digest); e.ns.add(i.cluster + "/" + i.namespace); e.cl.add(i.cluster); e.pods += i.pods || 0; e.apps.add(i.app);
+  }
+  const im = [...imgs.values()].map(e => ({...e, nns: e.ns.size, nd: e.digests.size}));
+  const lede = `Clusters Kubernetes et OpenShift lus par l'API (collecteur <code>cmdb-k8s-collector</code>) : le cluster et ses nœuds sous l'application
+    des clusters, chaque namespace sous l'application et la plate-forme auxquelles il est rattaché (étiquette <code>cmdb/app</code> ou règle).
+    Rien n'est lu des Secrets ni du contenu des ConfigMaps, ni des valeurs des variables d'environnement.`;
+  if (!cl.length && !ns.length && !fail.length) return `<h2>Clusters et namespaces</h2><p class="lede">${lede}</p><p class="hint">Aucun cluster dans ce périmètre.</p>`;
+  return tabbed("clusters", "Clusters et namespaces", lede, [
+    ["alertes", `À traiter (${fmt(todo.length + fail.length)})`, m => (fail.length ? `<h3>Clusters non lus au dernier passage</h3>` + table([k8sCl, {k: "status", l: "État"},
+      {k: "started_at", l: "Passage", f: r => day(r.started_at)}, {k: "detail", l: "Détail", cls: "wrap"}], m(fail), {name: "clusters_non_lus"}) : "")
+      + table([{k: "severity", l: "Niveau", sortv: f => ["risque", "attention", "info"].indexOf(f.severity), f: f => k8sSev(f.severity)}, k8sCl, k8sNs,
+        {k: "kind", l: "Objet", f: f => `${esc(f.kind)} <b>${esc(f.name || "")}</b>`}, {k: "finding", l: "Constat", cls: "wrap"}, k8sApf],
+        m(params.get("tout") ? fi : todo), {sort: "severity", name: "constats", empty: "Rien à traiter."})
+      + (params.get("tout") ? "" : `<p class="hint">${fmt(fi.length - todo.length)} constat(s) pour information (namespaces sans NetworkPolicy, ressources non lues…) :
+        <a href="${link("clusters", {onglet: "alertes", tout: "1"})}">tout afficher</a>.</p>`)],
+    ["clusters", `Clusters (${fmt(cl.length)})`, m => table([k8sCl,
+      {k: "version", l: "Version", f: c => `<b>${esc(c.distribution === "openshift" ? "OpenShift " + (c.version || "?") : (c.distribution || "") + " " + (c.version || ""))}</b>`
+        + (c.version_source && /estimée/.test(c.version_source) ? ' <span class="badge muted" title="' + esc(c.version_source) + '">estimée</span>' : "")
+        + (c.channel ? `<br><span class="cat">canal ${esc(c.channel)}</span>` : "")},
+      {k: "kubernetes_version", l: "Kubernetes", cls: "mono"},
+      {k: "eol_days_left", l: "Fin de support", sortv: c => c.eol_days_left == null ? 1e9 : c.eol_days_left, csv: c => c.extended || c.eol || "", f: k8sEol},
+      {k: "updates_available", l: "Mises à jour proposées", cls: "wrap", f: c => esc(c.updates_available || "") + (c.upgradeable === "False" ? ' <span class="badge warn">bloquée</span>' : "")},
+      {k: "nodes", l: "Nœuds", cls: "num", f: c => fmt(c.nodes) + (c.nodes_not_ready ? ` <span class="badge risk">${fmt(c.nodes_not_ready)} non prêt(s)</span>` : "")},
+      {k: "namespaces", l: "Namespaces", cls: "num", f: c => fmt(c.namespaces) + (c.namespaces_unmapped ? ` <span class="badge warn">${fmt(c.namespaces_unmapped)} non rattaché(s)</span>` : "")},
+      {k: "pods", l: "Pods", cls: "num"},
+      {k: "operators_degraded", l: "Opérateurs", cls: "num", f: c => fmt(c.operators) + (c.operators_degraded ? ` <span class="badge risk">${fmt(c.operators_degraded)} dégradé(s)</span>` : "")},
+      {k: "infra_platform", l: "Infrastructure", f: c => esc([c.infra_platform, c.network_type].filter(Boolean).join(", "))},
+      {k: "api_cert_not_after", l: "Certificat de l'API", f: c => k8sDays(c.api_cert_not_after, c.api_cert_days_left)},
+      {k: "collected_at", l: "Collecté le", f: c => day(c.collected_at) + `<br><span class="cat">${esc(c.access || "")}</span>`},
+      {k: "visibility_gaps", l: "Non lu", cls: "wrap", f: c => c.visibility_gaps ? `<span class="cat">${esc(c.visibility_gaps)}</span>` : ""}],
+      m(cl), {sort: "cluster", name: "clusters"})],
+    ["noeuds", `Nœuds (${fmt(rowsOf(D.k8s_nodes).length)})`, m => table([k8sCl, {k: "node", l: "Nœud", f: n => `<b>${esc(n.node)}</b>`}, {k: "roles", l: "Rôles"},
+      {k: "ready", l: "État", f: n => n.ready === "True" ? (n.pressure ? `<span class="badge warn">${esc(n.pressure)}</span>` : '<span class="badge ok">prêt</span>') : `<span class="badge risk">${esc(n.ready || "?")}</span>`},
+      {k: "os_image", l: "Système"}, {k: "kernel", l: "Noyau", cls: "mono"}, {k: "kubelet", l: "kubelet", cls: "mono"}, {k: "container_runtime", l: "Runtime", cls: "mono"},
+      {k: "cpu", l: "CPU", cls: "num"}, {k: "memory_gb", l: "Mémoire", cls: "num", f: n => gb(n.memory_gb)}, {k: "zone", l: "Zone"}, {k: "internal_ip", l: "IP", cls: "mono"},
+      {k: "cmdb_host", l: "Serveur inventorié", f: n => n.cmdb_host ? hostLabel(n.cmdb_app, n.cmdb_platform, n.cmdb_host) : ""}], m(rowsOf(D.k8s_nodes)), {sort: "cluster", name: "noeuds"})],
+    ["operateurs", `Opérateurs (${fmt(rowsOf(D.k8s_operators).length)})`, m => table([k8sCl, {k: "kind", l: "Type"}, {k: "name", l: "Nom", f: o => `<b>${esc(o.display || o.name)}</b>` + (o.display ? `<br><span class="cat">${esc(o.name)}</span>` : "")},
+      {k: "version", l: "Version"}, {k: "namespace", l: "Namespace"}, {k: "channel", l: "Canal", f: o => esc([o.channel, o.source].filter(Boolean).join(" · "))},
+      {k: "approval", l: "Approbation"},
+      {k: "status", l: "État", f: o => /dégradé|indisponible/.test(o.status || "") ? `<span class="badge risk">${esc(o.status)}</span>` : (o.status === "ok" || o.status === "Succeeded" ? `<span class="badge ok">${esc(o.status)}</span>` : esc(o.status || ""))},
+      {k: "pending", l: "En attente", f: o => o.pending ? `<span class="badge warn">${esc(o.pending)}</span>` : ""}, {k: "message", l: "Message", cls: "wrap"}],
+      m(rowsOf(D.k8s_operators)), {sort: "cluster", name: "operateurs"})],
+    ["namespaces", `Namespaces (${fmt(ns.length)})`, m => table([k8sCl, {k: "namespace", l: "Namespace", f: n => `<a href="${link("clusters", {onglet: "charges", q: n.namespace})}"><b>${esc(n.namespace)}</b></a>` + (n.system ? ' <span class="badge muted">plateforme</span>' : "")},
+      k8sApf, {k: "mapped_by", l: "Rattachement", cls: "cat"},
+      {k: "workloads", l: "Charges", cls: "num"}, {k: "pods", l: "Pods", cls: "num", f: n => fmt(n.pods) + (n.pods_not_running ? ` <span class="badge warn">${fmt(n.pods_not_running)} arrêté(s)</span>` : "")},
+      {k: "images", l: "Images", cls: "num"}, {k: "routes", l: "Routes / Ingress", cls: "num", sortv: n => n.routes + n.ingresses, f: n => fmt(n.routes + n.ingresses)},
+      {k: "storage_gb", l: "Volumes", cls: "num", f: n => n.pvcs ? fmt(n.pvcs) + " · " + gb(n.storage_gb) : ""},
+      {k: "cpu_requests", l: "CPU demandé", cls: "num", f: n => n.cpu_requests == null ? "" : Number(n.cpu_requests).toLocaleString("fr-FR", {maximumFractionDigits: 2})},
+      {k: "memory_requests_gb", l: "Mémoire demandée", cls: "num", f: n => gb(n.memory_requests_gb)},
+      {k: "quota", l: "Quota", cls: "wrap cat"}, {k: "network_policies", l: "NetworkPolicy", cls: "num"},
+      {k: "requester", l: "Demandeur"}, {k: "created", l: "Créé le", f: n => day(n.created)}], m(ns), {sort: "cluster", name: "namespaces"})],
+    ["charges", `Charges (${fmt(wl.length)})`, m => table([k8sCl, k8sNs, {k: "kind", l: "Type"}, {k: "name", l: "Nom", f: w => `<b>${esc(w.name)}</b>` + (w.schedule ? `<br><span class="cat">${esc(w.schedule)}</span>` : "")},
+      {k: "ready", l: "Prêtes", cls: "num", f: w => w.replicas == null ? "" : (w.ready || 0) < w.replicas ? `<span class="badge warn">${fmt(w.ready || 0)}/${fmt(w.replicas)}</span>` : `${fmt(w.ready)}/${fmt(w.replicas)}`},
+      {k: "images", l: "Images", cls: "mono wrap"}, {k: "service_account", l: "Compte de service"},
+      {k: "issues", l: "Remarques", cls: "wrap", f: w => w.privileged ? '<span class="badge risk">privilégié</span> ' + esc(w.issues || "") : esc(w.issues || "")}, k8sApf],
+      m(wl), {sort: "cluster", name: "charges"})],
+    ["images", `Images (${fmt(im.length)})`, m => `<p class="hint">Une ligne par image (registre, dépôt, tag) ; le digest est celui des pods en marche. Le contenu des images (paquets,
+      bibliothèques, CVE) n'est pas lu : le digest permettra d'y brancher un scanner.</p>` + table([{k: "repository", l: "Image", f: e => `<code>${esc(e.repository)}</code>`},
+      {k: "tag", l: "Tag", f: e => !e.tag || e.tag === "latest" ? `<span class="badge warn">${esc(e.tag || "sans tag")}</span>` : esc(e.tag)}, {k: "registry", l: "Registre"},
+      {k: "nd", l: "Digests", cls: "num", f: e => e.nd > 1 ? `<span class="badge warn" title="${esc([...e.digests].join(" "))}">${fmt(e.nd)}</span>` : fmt(e.nd)},
+      {k: "nns", l: "Namespaces", cls: "num"}, {k: "pods", l: "Pods", cls: "num"},
+      {k: "cl", l: "Clusters", sortv: e => [...e.cl].sort().join(), f: e => [...e.cl].sort().map(esc).join(", ")},
+      {k: "apps", l: "Applications", sortv: e => [...e.apps].sort().join(), f: e => [...e.apps].sort().map(esc).join(", ")}], m(im), {sort: "pods", dir: -1, name: "images"})],
+    ["exposition", `Exposition (${fmt(rowsOf(D.k8s_exposures).length)})`, m => table([k8sCl, k8sNs, {k: "kind", l: "Type", f: e => esc(e.kind) + (e.type ? `<br><span class="cat">${esc(e.type)}</span>` : "")},
+      {k: "name", l: "Nom"}, {k: "host", l: "Hôte", cls: "mono wrap", f: e => esc(e.host || "") + (e.path ? esc(e.path) : "")}, {k: "port", l: "Port", cls: "num"}, {k: "target", l: "Vers"},
+      {k: "tls", l: "TLS", f: e => esc(e.tls || "") + (e.insecure_policy === "Allow" ? ' <span class="badge warn">HTTP permis</span>' : "")},
+      {k: "cert_not_after", l: "Certificat", sortv: e => e.cert_days_left == null ? 1e9 : e.cert_days_left, f: e => k8sDays(e.cert_not_after, e.cert_days_left) + (e.cert_cn ? `<br><span class="cat">${esc(e.cert_cn)}</span>` : "")},
+      {k: "admitted", l: "Admise", cls: "cat"}], m(rowsOf(D.k8s_exposures)), {sort: "cluster", name: "exposition"})],
+    ["stockage", `Stockage (${fmt(rowsOf(D.k8s_storage).length)})`, m => table([k8sCl, k8sNs, {k: "pvc", l: "Volume"}, {k: "storage_class", l: "Classe"},
+      {k: "size_gb", l: "Taille", cls: "num", f: v => gb(v.size_gb)}, {k: "access_modes", l: "Accès"},
+      {k: "phase", l: "État", f: v => v.phase === "Bound" ? esc(v.phase) : `<span class="badge warn">${esc(v.phase || "?")}</span>`}, k8sApf], m(rowsOf(D.k8s_storage)), {sort: "cluster", name: "stockage"})],
+    ["droits", `Droits (${fmt(rowsOf(D.k8s_access).length)})`, m => `<p class="hint">Liaisons de rôles des namespaces, et liaisons de rôles du cluster qui donnent des droits larges
+      (cluster-admin, admin, edit…) à d'autres comptes que ceux du système.</p>` + table([k8sCl, k8sNs, {k: "role", l: "Rôle", f: a => (a.role === "cluster-admin" ? '<span class="badge risk">cluster-admin</span>' : `<b>${esc(a.role)}</b>`) + `<br><span class="cat">${esc(a.role_kind)}</span>`},
+      {k: "subject", l: "Titulaire", f: a => esc(a.subject) + (a.subject_namespace ? `<span class="cat"> (${esc(a.subject_namespace)})</span>` : "")}, {k: "subject_kind", l: "Type"},
+      {k: "binding", l: "Liaison", cls: "cat"}, k8sApf], m(rowsOf(D.k8s_access)), {sort: "cluster", name: "droits"})],
+  ], params, "Filtrer (cluster, namespace, image, hôte…)", {keep: ["tout"]});
+}
+
 function vMateriel(params) {
   const tab = params.get("onglet") || "interfaces", f = (params.get("q") || "").toLowerCase();
   const filt = rs => f ? rs.filter(o => Object.values(o).join(" ").toLowerCase().includes(f)) : rs;
@@ -2059,7 +2162,7 @@ function route() {
   try {
     if (r === "serveur") html = vServeur(decodeURIComponent(parts.slice(1).join("/")), params);
     else html = ({accueil: vAccueil, serveurs: vServeurs, logiciels: vLogiciels, versions: vVersions, socle: vSocle, exposition: vExposition,
-      materiel: vMateriel, alertes: vAlertes, bases: vBases, misesajour: vMisesajour, carte: vCarte, ecarts: vEcarts, durcissement: vDurcissement, services: vServices, systeme: vSysteme, cles: vCles, support: vSupport, vulnerabilites: vVulns, evolutions: vEvolutions}[r] || vAccueil)(params);
+      materiel: vMateriel, alertes: vAlertes, bases: vBases, misesajour: vMisesajour, clusters: vClusters, carte: vCarte, ecarts: vEcarts, durcissement: vDurcissement, services: vServices, systeme: vSysteme, cles: vCles, support: vSupport, vulnerabilites: vVulns, evolutions: vEvolutions}[r] || vAccueil)(params);
   } catch (e) { html = `<p class="err">Erreur d'affichage : ${esc(e.message)}</p>`; console.error(e); }
   renderNav(r);
   $("#topbar").hidden = r === "accueil";
@@ -2110,7 +2213,7 @@ async function load() {
   D0 = JSON.parse(txt);
   SW = swPack(D0.sw);
   CF = cfPack(D0.settings);
-  MULTI = new Set(D0.hosts.rows.map(r => r[0] + "|" + r[1])).size > 1;
+  MULTI = new Set(D0.hosts.rows.map(r => r[0] + "|" + r[1]).concat(k8sScopeRows(D0).map(o => o.app + "|" + o.platform))).size > 1;
 }
 function updateGen() {
   const n = D.H.length;

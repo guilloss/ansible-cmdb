@@ -29,6 +29,7 @@ cmdb-ansible/
     ├── cmdb_report_template.html # gabarit du rapport (HTML/CSS/JS sans dépendance)
     ├── cmdb_unpack.py          # décodage du mode « flux » (collect_legacy.yml)
     ├── cmdb_retag.py           # correction des étiquettes (app, plate-forme) d'un lot mal étiqueté
+    ├── cmdb_k8s.py             # consolidation : clusters Kubernetes et OpenShift (format cmdb-cluster/1)
     ├── cmdb_cve.py             # croisement avec la base de vulnérabilités de Trivy (--trivy-db)
     ├── cmdb_bolt.py            # lecture seule des bases BoltDB (trivy.db), en Python pur
     ├── cmdb_shell_parse.py     # conversion des collectes shell (Linux et AIX) au format JSON commun
@@ -340,6 +341,40 @@ Résultats : tables `container_images` (image, conteneurs, système, nombre de p
 **Droits.** Être dans le groupe `docker` **équivaut à être root sur l'hôte** (`docker run -v /:/host …`) : le collecteur ne fait que lire, mais le compte en a le pouvoir. C'est une décision de sécurité à prendre hôte par hôte. Avec podman sans root, le compte ne voit que ses propres conteneurs. Sans accès au moteur, la collecte continue et la table `container_images` porte « moteur non lisible par le compte de collecte ».
 
 **Limites.** Les volumes ne font pas partie d'un `export` : ceux montés depuis un répertoire de l'hôte sont vus par le parcours habituel, les volumes nommés (`/var/lib/docker/volumes`) sont réservés à root. Une image sans `rpm` sur l'hôte (hôte Debian avec des images UBI, par exemple) a ses paquets rpm non lus, ce qui est signalé. Les conteneurs arrêtés et Kubernetes ne sont pas couverts. Mis au point avec un moteur simulé (sorties de `ps`, `inspect` et `export` reproduites) : à valider sur un vrai hôte docker.
+
+## Clusters Kubernetes et OpenShift
+
+Les clusters ne se collectent pas par SSH mais par leur API, avec un collecteur à part : le dépôt
+**cmdb-k8s-collector** (`cmdb_k8s_collector.py`, Python 3 sans dépendance). Il lit, en lecture seule et
+sans jamais toucher aux Secrets, le cluster (version, nœuds, opérateurs, stockage, certificats d'entrée)
+et chaque namespace (charges, pods et images, Routes, Ingress, Services exposés, volumes, quotas, droits),
+depuis le contrôleur (kubeconfig, Teleport, jeton), depuis le cluster (CronJob) ou depuis un dump `kubectl`.
+
+Ses documents (format `cmdb-cluster/1`, décrit dans ce dépôt-là) vont dans le **même magasin et les mêmes
+lots** que les serveurs : `cmdb_build.py --store` ou `--lot` les reconnaît et remplit les tables `k8s_*`
+(`k8s_clusters`, `k8s_nodes`, `k8s_operators`, `k8s_namespaces`, `k8s_workloads`, `k8s_images`,
+`k8s_exposures`, `k8s_storage`, `k8s_access`, `k8s_findings`). Les serveurs ne sont pas touchés.
+
+- **Un document par namespace**, étiqueté avec l'application et la plate-forme du namespace (étiquette
+  `cmdb/app` / `cmdb/platform`, ou règle de rattachement du collecteur). Les filtres `--app`, `--platform`,
+  le périmètre du rapport et `cmdb_retag.py` s'appliquent donc aux namespaces comme aux serveurs. Le
+  cluster lui-même et ses namespaces système sont rangés sous l'application `CLUSTERS`.
+- **Nœuds rapprochés des serveurs** inventoriés par leur machine-id, sinon leur adresse IP : un nœud
+  collecté aussi par SSH est relié à sa fiche serveur.
+- **Fins de support** d'OpenShift (maintenance, puis EUS des versions paires) et de Kubernetes amont dans
+  `cmdb_eol.csv`, dates relevées de mémoire, à vérifier.
+- **Constats** (`k8s_findings`) : cluster hors support ou à moins de 6 mois, mise à jour en échec, opérateur
+  dégradé, nœud non prêt, certificat de l'API ou d'une Route à moins de 30 jours, conteneur privilégié ou
+  accédant à l'hôte, image sans version fixe, répliques manquantes, namespace non rattaché ; pour
+  information, namespaces sans NetworkPolicy et ressources non lisibles par le compte de collecte. Les
+  namespaces de la plateforme ne sont pas jugés sur les privilèges, qui y sont attendus.
+
+Dans le rapport, page **Clusters et namespaces** (rubrique Inventaire) : onglets À traiter, Clusters, Nœuds,
+Opérateurs, Namespaces, Charges, Images, Exposition, Stockage, Droits ; l'accueil signale les constats. Un
+cluster non lu au dernier passage figure dans l'onglet À traiter, pas parmi les serveurs non collectés.
+
+Pas encore : contenu des images (paquets, CVE ; les digests sont relevés pour y brancher un scanner), flux
+des namespaces dans la carte des flux, dossiers d'application, évolutions d'une collecte à l'autre.
 
 ## Sécurité et impact sur les serveurs
 

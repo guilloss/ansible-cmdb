@@ -41,6 +41,7 @@ import cmdb_dossier  # noqa: E402
 import cmdb_maps  # noqa: E402
 import cmdb_cve  # noqa: E402
 import cmdb_updates  # noqa: E402
+import cmdb_k8s  # noqa: E402
 
 BUILD_VERSION = "1.2.0"
 
@@ -505,7 +506,8 @@ def short_version(v, eco="deb"):
 
 # Formats de collecte lus par cette consolidation (voir docs/format-collecte.md). Un document
 # sans « schema » vient d'une version antérieure au gel (collecteur PowerShell 0.1.0) : lu comme v1.
-SUPPORTED_SCHEMAS = ("cmdb-collector/1",)
+SUPPORTED_SCHEMAS = ("cmdb-collector/1", "cmdb-cluster/1")
+CLUSTER_SCHEMA = "cmdb-cluster/1"   # clusters Kubernetes / OpenShift (cmdb-k8s-collector), lus à part
 
 
 def schema_supported(doc):
@@ -534,6 +536,7 @@ class Store(object):
     def __init__(self, default_app=NA, default_platform=NA, apps=None, platforms=None, hosts=None, history=True,
                  upper=False, real_names=False):
         self.docs = {}       # clé -> (meta, réf. document, réf. faits Ansible, source)
+        self.k8s = {}        # clé -> (meta, réf. document, source) : clusters et namespaces (cmdb-cluster/1)
         self.previous = {}   # clé -> (meta, réf. document, source) : avant-dernière collecte
         self.history = history
         self.runs = {}       # run_id -> manifeste
@@ -573,7 +576,8 @@ class Store(object):
     @staticmethod
     def _head(doc):
         """Ce qu'il faut garder d'un document pour le classer : meta et nom d'hôte de secours."""
-        return {"schema": doc.get("schema"), "meta": doc.get("meta") or {}, "os": {"hostname": (doc.get("os") or {}).get("hostname")}}
+        return {"schema": doc.get("schema"), "kind": doc.get("kind"), "meta": doc.get("meta") or {},
+                "os": {"hostname": (doc.get("os") or {}).get("hostname")}}
 
     @staticmethod
     def load(ref):
@@ -597,6 +601,8 @@ class Store(object):
             self.unsupported.append((source, doc.get("schema")))
             return
         meta = doc.get("meta") or {}
+        if doc.get("schema") == CLUSTER_SCHEMA:
+            return self._offer_k8s(doc, ref, source, counted)
         tags = self.tags(meta)
         alias = meta.get("host_label") or fallback_host
         app, pf = tags.get("app") or self.default_app, tags.get("platform") or self.default_platform
@@ -617,6 +623,32 @@ class Store(object):
             self.docs[key] = (meta, ref, facts, source)
         elif cur[0].get("run_id") != meta.get("run_id"):
             self._offer_previous(key, meta, ref, source)
+
+    def _offer_k8s(self, doc, ref, source, counted):
+        """Cluster ou namespace : clé (app, pf, <cluster> ou <cluster>/<namespace>) ; --host filtre sur le cluster."""
+        meta = doc.get("meta") or {}
+        tags = self.tags(meta)
+        app, pf = tags.get("app") or self.default_app, tags.get("platform") or self.default_platform
+        label, cluster = meta.get("host_label") or "", meta.get("cluster") or ""
+        if not (self._match(app, self.filters[0]) and self._match(pf, self.filters[1])
+                and (self._match(cluster, self.filters[2]) or self._match(label, self.filters[2]))):
+            self.skipped += 1
+            return
+        if counted:
+            self.read += 1
+        key = (app, pf, label)
+        cur = self.k8s.get(key)
+        if cur is None or (meta.get("started_at") or "") >= (cur[0].get("started_at") or ""):
+            self.k8s[key] = (meta, ref, source)
+
+    def k8s_current(self):
+        """(clé, document, source) des collectes de clusters retenues, relues une à une."""
+        for key in sorted(self.k8s):
+            meta, ref, source = self.k8s[key]
+            try:
+                yield key, self.load(ref), source
+            except (OSError, ValueError, EOFError) as e:
+                print("ERREUR relecture %s : %s" % (source, e), file=sys.stderr)
 
     def _offer_previous(self, key, meta, ref, source):
         if not self.history:
@@ -846,6 +878,7 @@ CREATE TABLE runs (run_id TEXT, app TEXT, platform TEXT, host TEXT, status TEXT,
 """
 SCHEMA += cmdb_extras.SCHEMA_GLOBAL
 SCHEMA += cmdb_updates.SCHEMA_GLOBAL
+SCHEMA += cmdb_k8s.SCHEMA
 SCHEMA += """
 CREATE TABLE eol_reference (product TEXT, cycle TEXT, eol TEXT, extended TEXT);
 """
@@ -1979,6 +2012,10 @@ def build_sboms(db, outdir, include_managed=False):
     return count
 
 
+def one_(sql, db):
+    return db.execute(sql).fetchone()[0]
+
+
 def write_runs(db, store):
     """Table runs : manifestes d'exécution (statut par hôte, y compris échecs et injoignables)
     complétés par les collectes présentes sans manifeste."""
@@ -2108,7 +2145,7 @@ def main():
         if rid:
             print("Lot ignoré       : %s (passage %s déjà présent dans le magasin)" % (lot, rid))
     docs = store.docs
-    if not docs:
+    if not docs and not store.k8s:
         print("Aucune collecte trouvée (magasins : %s ; lots : %s)" % (", ".join(dirs) or "-", ", ".join(lots) or "-"))
         return 1
     os.makedirs(a.out, exist_ok=True)
@@ -2154,6 +2191,7 @@ def main():
     cmdb_updates.build_fleet_gaps(db)
     cmdb_updates.build_cve_fixes(db)
     cmdb_updates.build_update_status(db, alert_days=a.update_alert_days)
+    k8s_stats = cmdb_k8s.build(db, store.k8s_current(), cmdb_extras.load_eol()) if store.k8s else None
     db.commit()
     db.close()
     os.replace(tmp, dbpath)
@@ -2168,6 +2206,10 @@ def main():
     dossiers = {} if a.no_dossiers else cmdb_dossier.write_all(db, os.path.join(a.out, "dossiers"), safe_name, a.dossier_mention)
     apps = db.execute("SELECT app, platform, hosts FROM v_applications").fetchall()
     print("Hôtes consolidés : %d (%d collectes lues, %d écartées par les filtres)" % (len(docs), store.read, store.skipped))
+    if k8s_stats:
+        print("Clusters         : %d cluster(s), %d namespace(s), %d charge(s), %d constat(s) à traiter"
+              % (k8s_stats["k8s_clusters"], k8s_stats["k8s_namespaces"], k8s_stats["k8s_workloads"],
+                 one_("SELECT COUNT(*) FROM k8s_findings WHERE severity != 'info'", db)))
     for src, schema in store.unsupported[:20]:
         print("ATTENTION : %s ignorée, format %s inconnu de cette consolidation (à mettre à jour)" % (src, schema), file=sys.stderr)
     if len(store.unsupported) > 20:

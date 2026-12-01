@@ -106,3 +106,10 @@ au-delà des `cmdb_keep_lots` derniers de chaque application et plate-forme. Lec
 
 L'hôte, l'application et la plate-forme se lisent dans le document (`meta.host_label`, `meta.tags`),
 pas dans le chemin : un fichier déplacé reste correctement rattaché.
+
+## Autre format lu par la consolidation : `cmdb-cluster/1`
+
+Depuis le 1er décembre 2026, la consolidation lit aussi les documents `cmdb-cluster/1` des clusters
+Kubernetes et OpenShift, produits par le collecteur du dépôt cmdb-k8s-collector et décrits dans sa
+documentation (`docs/format-cluster.md`). Ce format est distinct : `cmdb-collector/1` n'est pas modifié.
+
